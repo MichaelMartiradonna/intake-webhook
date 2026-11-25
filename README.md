@@ -105,7 +105,7 @@ Generated CSV logs are written locally to `logs/accepted_intakes.csv` and `logs/
 
 ## Verified Test Run
 
-Running the Postman collection via Newman against the live local Docker container:
+Running the Postman collection via Newman against the live local Docker container. A collection pre-request script sets each valid `preferred_date` to 30 days after the run date, so the suite does not expire.
 
 - **Requests:** 9 executed, 0 failed
 - **Test scripts:** 9 executed, 0 failed

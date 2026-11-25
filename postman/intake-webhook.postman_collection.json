@@ -43,7 +43,7 @@
         ],
         "body": {
           "mode": "raw",
-          "raw": "{\n  \"full_name\": \"Jordan Example\",\n  \"email\": \"jordan.example@example.com\",\n  \"phone\": \"312-555-0142\",\n  \"service_type\": \"physical_therapy\",\n  \"preferred_date\": \"2026-12-15\",\n  \"referral_source\": \"google\",\n  \"notes\": \"Right knee stiffness after running\"\n}"
+          "raw": "{\n  \"full_name\": \"Jordan Example\",\n  \"email\": \"jordan.example@example.com\",\n  \"phone\": \"312-555-0142\",\n  \"service_type\": \"physical_therapy\",\n  \"preferred_date\": \"{{futureDate}}\",\n  \"referral_source\": \"google\",\n  \"notes\": \"Right knee stiffness after running\"\n}"
         },
         "url": {
           "raw": "{{baseUrl}}{{webhookPath}}",
@@ -89,7 +89,7 @@
         ],
         "body": {
           "mode": "raw",
-          "raw": "{\n  \"full_name\": \"Casey Sample\",\n  \"email\": \"casey.sample@example.com\",\n  \"phone\": \"3125550188\",\n  \"service_type\": \"movement_assessment\",\n  \"preferred_date\": \"2026-12-20\"\n}"
+          "raw": "{\n  \"full_name\": \"Casey Sample\",\n  \"email\": \"casey.sample@example.com\",\n  \"phone\": \"3125550188\",\n  \"service_type\": \"movement_assessment\",\n  \"preferred_date\": \"{{futureDate}}\"\n}"
         },
         "url": {
           "raw": "{{baseUrl}}{{webhookPath}}",
@@ -131,7 +131,7 @@
         ],
         "body": {
           "mode": "raw",
-          "raw": "{\n  \"full_name\": \"Taylor Fixture\",\n  \"email\": \"taylor.fixture@example.com\",\n  \"phone\": \"+1 (312) 555-0199\",\n  \"service_type\": \"chiropractic\",\n  \"preferred_date\": \"2026-12-22\",\n  \"referral_source\": \"referral\"\n}"
+          "raw": "{\n  \"full_name\": \"Taylor Fixture\",\n  \"email\": \"taylor.fixture@example.com\",\n  \"phone\": \"+1 (312) 555-0199\",\n  \"service_type\": \"chiropractic\",\n  \"preferred_date\": \"{{futureDate}}\",\n  \"referral_source\": \"referral\"\n}"
         },
         "url": {
           "raw": "{{baseUrl}}{{webhookPath}}",
@@ -181,7 +181,7 @@
         ],
         "body": {
           "mode": "raw",
-          "raw": "{\n  \"full_name\": \"   \",\n  \"email\": \"\",\n  \"service_type\": \"personal_training\",\n  \"preferred_date\": \"2026-12-18\"\n}"
+          "raw": "{\n  \"full_name\": \"   \",\n  \"email\": \"\",\n  \"service_type\": \"personal_training\",\n  \"preferred_date\": \"{{futureDate}}\"\n}"
         },
         "url": {
           "raw": "{{baseUrl}}{{webhookPath}}",
@@ -227,7 +227,7 @@
         ],
         "body": {
           "mode": "raw",
-          "raw": "{\n  \"full_name\": \"Morgan Testwell\",\n  \"email\": \"morgan-at-example.com\",\n  \"phone\": \"555-014\",\n  \"service_type\": \"physical_therapy\",\n  \"preferred_date\": \"2026-12-18\"\n}"
+          "raw": "{\n  \"full_name\": \"Morgan Testwell\",\n  \"email\": \"morgan-at-example.com\",\n  \"phone\": \"555-014\",\n  \"service_type\": \"physical_therapy\",\n  \"preferred_date\": \"{{futureDate}}\"\n}"
         },
         "url": {
           "raw": "{{baseUrl}}{{webhookPath}}",
@@ -273,7 +273,7 @@
         ],
         "body": {
           "mode": "raw",
-          "raw": "{\n  \"full_name\": \"Quinn Stubbs\",\n  \"email\": \"quinn.stubbs@example.com\",\n  \"phone\": \"312-555-0155\",\n  \"service_type\": \"Physical_Therapy\",\n  \"preferred_date\": \"2026-12-18\",\n  \"referral_source\": \"tiktok\"\n}"
+          "raw": "{\n  \"full_name\": \"Quinn Stubbs\",\n  \"email\": \"quinn.stubbs@example.com\",\n  \"phone\": \"312-555-0155\",\n  \"service_type\": \"Physical_Therapy\",\n  \"preferred_date\": \"{{futureDate}}\",\n  \"referral_source\": \"tiktok\"\n}"
         },
         "url": {
           "raw": "{{baseUrl}}{{webhookPath}}",
@@ -430,6 +430,21 @@
             "intake"
           ]
         }
+      }
+    }
+  ],
+  "event": [
+    {
+      "listen": "prerequest",
+      "script": {
+        "type": "text/javascript",
+        "exec": [
+          "// Valid preferred dates must not be in the past, so build one 30 days ahead of the run date.",
+          "const d = new Date();",
+          "d.setDate(d.getDate() + 30);",
+          "const pad = (n) => String(n).padStart(2, '0');",
+          "pm.collectionVariables.set('futureDate', `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`);"
+        ]
       }
     }
   ]
