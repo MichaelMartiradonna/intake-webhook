@@ -1,0 +1,219 @@
+{
+  "id": "intakeValidationWorkflow01",
+  "name": "Client Intake Webhook Validation",
+  "active": false,
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "intake",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "node-webhook",
+      "name": "Intake Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        240,
+        300
+      ],
+      "webhookId": "intake-webhook-v1"
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const crypto = require('crypto');\n\n// Allowed enum values (exact lowercase match)\nconst ALLOWED_SERVICES = [\n  'physical_therapy',\n  'chiropractic',\n  'personal_training',\n  'movement_assessment',\n];\n\nconst ALLOWED_REFERRALS = [\n  'google',\n  'referral',\n  'instagram',\n  'walk_in',\n  'other',\n];\n\nconst EMAIL_PATTERN = /^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/;\nconst PHONE_CHARS_PATTERN = /^\\+?[\\d\\s().-]+$/;\nconst DATE_PATTERN = /^(\\d{4})-(\\d{2})-(\\d{2})$/;\nconst MAX_NOTES_LENGTH = 500;\n\nfunction isBlank(value) {\n  return value === undefined || value === null || (typeof value === 'string' && value.trim() === '');\n}\n\nfunction isRealCalendarDate(dateStr) {\n  const match = DATE_PATTERN.exec(dateStr);\n  if (!match) return false;\n  const year = Number(match[1]);\n  const month = Number(match[2]);\n  const day = Number(match[3]);\n  const parsed = new Date(Date.UTC(year, month - 1, day));\n  return (\n    parsed.getUTCFullYear() === year &&\n    parsed.getUTCMonth() === month - 1 &&\n    parsed.getUTCDate() === day\n  );\n}\n\nfunction localTodayIso() {\n  // Format current local date in container timezone (America/Chicago by default)\n  const parts = new Intl.DateTimeFormat('en-CA', {\n    year: 'numeric',\n    month: '2-digit',\n    day: '2-digit',\n  }).formatToParts(new Date());\n  const map = Object.fromEntries(parts.map((p) => [p.type, p.value]));\n  return `${map.year}-${map.month}-${map.day}`;\n}\n\nconst incoming = $input.first().json;\nconst payload = incoming && typeof incoming.body !== 'undefined' ? incoming.body : incoming;\nconst receivedAt = new Date().toISOString();\nconst today = localTodayIso();\nconst submissionId = `INT-${today.replace(/-/g, '')}-${crypto.randomBytes(4).toString('hex')}`;\n\nconst errors = [];\n\n// Reject non-object request bodies up front\nif (!payload || typeof payload !== 'object' || Array.isArray(payload)) {\n  errors.push({\n    field: 'body',\n    rule: 'P001',\n    why: 'Request body must be a JSON object.',\n  });\n} else {\n  // 1. Required fields (R001) and format checks (F001, F002)\n  if (isBlank(payload.full_name) || typeof payload.full_name !== 'string') {\n    errors.push({\n      field: 'full_name',\n      rule: 'R001',\n      why: 'full_name is required and must be a non-empty string.',\n    });\n  }\n\n  if (isBlank(payload.email) || typeof payload.email !== 'string') {\n    errors.push({\n      field: 'email',\n      rule: 'R001',\n      why: 'email is required and must be a non-empty string.',\n    });\n  } else if (!EMAIL_PATTERN.test(payload.email.trim())) {\n    errors.push({\n      field: 'email',\n      rule: 'F001',\n      why: 'email must be a valid email address (example@domain.com).',\n    });\n  }\n\n  if (isBlank(payload.phone) || typeof payload.phone !== 'string') {\n    errors.push({\n      field: 'phone',\n      rule: 'R001',\n      why: 'phone is required and must be a non-empty string.',\n    });\n  } else {\n    const rawPhone = payload.phone.trim();\n    const digits = rawPhone.replace(/\\D/g, '');\n    const validUsDigits = digits.length === 10 || (digits.length === 11 && digits.startsWith('1'));\n    if (!PHONE_CHARS_PATTERN.test(rawPhone) || !validUsDigits) {\n      errors.push({\n        field: 'phone',\n        rule: 'F002',\n        why: 'phone must be a valid 10-digit US phone number (optional leading +1).',\n      });\n    }\n  }\n\n  // 2. Approved service type (R001 / E001)\n  if (isBlank(payload.service_type) || typeof payload.service_type !== 'string') {\n    errors.push({\n      field: 'service_type',\n      rule: 'R001',\n      why: 'service_type is required.',\n    });\n  } else if (!ALLOWED_SERVICES.includes(payload.service_type)) {\n    errors.push({\n      field: 'service_type',\n      rule: 'E001',\n      why: `service_type must be one of: ${ALLOWED_SERVICES.join(', ')}.`,\n    });\n  }\n\n  // 3. Preferred appointment date (R001 / D001 / D002)\n  if (isBlank(payload.preferred_date) || typeof payload.preferred_date !== 'string') {\n    errors.push({\n      field: 'preferred_date',\n      rule: 'R001',\n      why: 'preferred_date is required (YYYY-MM-DD).',\n    });\n  } else if (!isRealCalendarDate(payload.preferred_date)) {\n    errors.push({\n      field: 'preferred_date',\n      rule: 'D001',\n      why: 'preferred_date must be a real calendar date in YYYY-MM-DD format.',\n    });\n  } else if (payload.preferred_date < today) {\n    errors.push({\n      field: 'preferred_date',\n      rule: 'D002',\n      why: `preferred_date cannot be before today (${today}).`,\n    });\n  }\n\n  // 4. Optional referral_source enum check (E002)\n  if (!isBlank(payload.referral_source)) {\n    if (typeof payload.referral_source !== 'string' || !ALLOWED_REFERRALS.includes(payload.referral_source)) {\n      errors.push({\n        field: 'referral_source',\n        rule: 'E002',\n        why: `referral_source must be one of: ${ALLOWED_REFERRALS.join(', ')}.`,\n      });\n    }\n  }\n\n  // 5. Optional notes type and length check (F003 / L001)\n  if (payload.notes !== undefined && payload.notes !== null) {\n    if (typeof payload.notes !== 'string') {\n      errors.push({\n        field: 'notes',\n        rule: 'F003',\n        why: 'notes must be text when provided.',\n      });\n    } else if (payload.notes.length > MAX_NOTES_LENGTH) {\n      errors.push({\n        field: 'notes',\n        rule: 'L001',\n        why: `notes must be ${MAX_NOTES_LENGTH} characters or fewer.`,\n      });\n    }\n  }\n}\n\nconst valid = errors.length === 0;\n\n// Keep original values intact; only supply empty strings for omitted optional columns\nconst record = {\n  full_name: payload && typeof payload.full_name === 'string' ? payload.full_name : '',\n  email: payload && typeof payload.email === 'string' ? payload.email : '',\n  phone: payload && typeof payload.phone === 'string' ? payload.phone : '',\n  service_type: payload && typeof payload.service_type === 'string' ? payload.service_type : '',\n  preferred_date: payload && typeof payload.preferred_date === 'string' ? payload.preferred_date : '',\n  referral_source: payload && typeof payload.referral_source === 'string' ? payload.referral_source : '',\n  notes: payload && typeof payload.notes === 'string' ? payload.notes : '',\n};\n\nconst responseBody = valid\n  ? {\n      status: 'accepted',\n      submission_id: submissionId,\n      received_at: receivedAt,\n      logged_to: 'accepted_intakes.csv',\n      record,\n      errors: [],\n    }\n  : {\n      status: 'rejected',\n      submission_id: submissionId,\n      received_at: receivedAt,\n      error_count: errors.length,\n      errors,\n    };\n\nreturn [\n  {\n    json: {\n      valid,\n      submission_id: submissionId,\n      received_at: receivedAt,\n      record,\n      errors,\n      response_body: responseBody,\n    },\n  },\n];\n"
+      },
+      "id": "node-validate",
+      "name": "Validate Intake Payload",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        480,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "cond-is-valid",
+              "leftValue": "={{ $json.valid }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "node-if-valid",
+      "name": "Is Submission Valid?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        720,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const fs = require('fs');\nconst path = require('path');\n\nconst LOG_DIR = '/files';\nconst CSV_PATH = path.join(LOG_DIR, 'accepted_intakes.csv');\nconst HEADER = 'submission_id,received_at,full_name,email,phone,service_type,preferred_date,referral_source,notes\\n';\n\nfunction csvCell(value) {\n  const text = String(value ?? '');\n  if (/[\",\\r\\n]/.test(text)) {\n    return '\"' + text.replace(/\"/g, '\"\"') + '\"';\n  }\n  return text;\n}\n\nconst data = $input.first().json;\nconst rec = data.record;\n\nfs.mkdirSync(LOG_DIR, { recursive: true });\nif (!fs.existsSync(CSV_PATH)) {\n  fs.writeFileSync(CSV_PATH, HEADER, 'utf8');\n}\n\nconst row = [\n  data.submission_id,\n  data.received_at,\n  rec.full_name,\n  rec.email,\n  rec.phone,\n  rec.service_type,\n  rec.preferred_date,\n  rec.referral_source,\n  rec.notes,\n].map(csvCell).join(',') + '\\n';\n\nfs.appendFileSync(CSV_PATH, row, 'utf8');\n\nreturn [{ json: data }];\n"
+      },
+      "id": "node-log-accepted",
+      "name": "Log Accepted to CSV",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        980,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ $json.response_body }}",
+        "options": {
+          "responseCode": 201,
+          "responseHeaders": {
+            "entries": [
+              {
+                "name": "Content-Type",
+                "value": "application/json"
+              }
+            ]
+          }
+        }
+      },
+      "id": "node-respond-accepted",
+      "name": "Respond 201 Accepted",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        1220,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const fs = require('fs');\nconst path = require('path');\n\nconst LOG_DIR = '/files';\nconst CSV_PATH = path.join(LOG_DIR, 'rejected_intakes.csv');\nconst HEADER = 'submission_id,received_at,email,error_count,rules,errors_json\\n';\n\nfunction csvCell(value) {\n  const text = String(value ?? '');\n  if (/[\",\\r\\n]/.test(text)) {\n    return '\"' + text.replace(/\"/g, '\"\"') + '\"';\n  }\n  return text;\n}\n\nconst data = $input.first().json;\nconst rules = [...new Set(data.errors.map((e) => e.rule))].join(';');\n\nfs.mkdirSync(LOG_DIR, { recursive: true });\nif (!fs.existsSync(CSV_PATH)) {\n  fs.writeFileSync(CSV_PATH, HEADER, 'utf8');\n}\n\nconst row = [\n  data.submission_id,\n  data.received_at,\n  data.record.email,\n  data.errors.length,\n  rules,\n  JSON.stringify(data.errors),\n].map(csvCell).join(',') + '\\n';\n\nfs.appendFileSync(CSV_PATH, row, 'utf8');\n\nreturn [{ json: data }];\n"
+      },
+      "id": "node-log-rejected",
+      "name": "Log Rejected to CSV",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        980,
+        420
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ $json.response_body }}",
+        "options": {
+          "responseCode": 400,
+          "responseHeaders": {
+            "entries": [
+              {
+                "name": "Content-Type",
+                "value": "application/json"
+              }
+            ]
+          }
+        }
+      },
+      "id": "node-respond-rejected",
+      "name": "Respond 400 Rejected",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        1220,
+        420
+      ]
+    }
+  ],
+  "connections": {
+    "Intake Webhook": {
+      "main": [
+        [
+          {
+            "node": "Validate Intake Payload",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate Intake Payload": {
+      "main": [
+        [
+          {
+            "node": "Is Submission Valid?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is Submission Valid?": {
+      "main": [
+        [
+          {
+            "node": "Log Accepted to CSV",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Log Rejected to CSV",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log Accepted to CSV": {
+      "main": [
+        [
+          {
+            "node": "Respond 201 Accepted",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log Rejected to CSV": {
+      "main": [
+        [
+          {
+            "node": "Respond 400 Rejected",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "staticData": null,
+  "pinData": {}
+}

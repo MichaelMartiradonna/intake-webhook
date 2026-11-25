@@ -1,0 +1,9 @@
+{
+  "full_name": "   ",
+  "email": "not-an-email",
+  "phone": "555-12",
+  "service_type": "Physical_Therapy",
+  "preferred_date": "2026-02-30",
+  "referral_source": "tiktok",
+  "notes": "Sample invalid payload with multiple rule violations"
+}

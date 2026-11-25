@@ -1,0 +1,7 @@
+.env
+.env.*
+logs/*.csv
+n8n_data/
+node_modules/
+.DS_Store
+Thumbs.db

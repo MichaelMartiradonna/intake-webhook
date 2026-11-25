@@ -1,0 +1,436 @@
+{
+  "info": {
+    "_postman_id": "a1b2c3d4-5678-4abc-9def-intake000001",
+    "name": "Intake Webhook Validation Tests",
+    "description": "Tests good and bad JSON intake submissions against the self-hosted n8n webhook. Confirms accepted payloads return HTTP 201 and rejected payloads return HTTP 400 with every rule violation listed.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "item": [
+    {
+      "name": "01 - Valid intake (full payload)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Returns HTTP 201 Created', function () {",
+              "    pm.response.to.have.status(201);",
+              "});",
+              "const body = pm.response.json();",
+              "pm.test('Marks submission as accepted with no errors', function () {",
+              "    pm.expect(body.status).to.eql('accepted');",
+              "    pm.expect(body.errors).to.be.an('array').that.is.empty;",
+              "    pm.expect(body.submission_id).to.match(/^INT-\\d{8}-[a-f0-9]{8}$/);",
+              "    pm.expect(body.logged_to).to.eql('accepted_intakes.csv');",
+              "});",
+              "pm.test('Echoes submitted record fields intact', function () {",
+              "    pm.expect(body.record.full_name).to.eql('Jordan Example');",
+              "    pm.expect(body.record.service_type).to.eql('physical_therapy');",
+              "    pm.expect(body.record.referral_source).to.eql('google');",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"full_name\": \"Jordan Example\",\n  \"email\": \"jordan.example@example.com\",\n  \"phone\": \"312-555-0142\",\n  \"service_type\": \"physical_therapy\",\n  \"preferred_date\": \"2026-12-15\",\n  \"referral_source\": \"google\",\n  \"notes\": \"Right knee stiffness after running\"\n}"
+        },
+        "url": {
+          "raw": "{{baseUrl}}{{webhookPath}}",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "webhook",
+            "intake"
+          ]
+        }
+      }
+    },
+    {
+      "name": "02 - Valid intake (optional fields omitted)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Returns HTTP 201 when optional fields are omitted', function () {",
+              "    pm.response.to.have.status(201);",
+              "});",
+              "const body = pm.response.json();",
+              "pm.test('Accepted with empty optional columns', function () {",
+              "    pm.expect(body.status).to.eql('accepted');",
+              "    pm.expect(body.errors).to.be.an('array').that.is.empty;",
+              "    pm.expect(body.record.referral_source).to.eql('');",
+              "    pm.expect(body.record.notes).to.eql('');",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"full_name\": \"Casey Sample\",\n  \"email\": \"casey.sample@example.com\",\n  \"phone\": \"3125550188\",\n  \"service_type\": \"movement_assessment\",\n  \"preferred_date\": \"2026-12-20\"\n}"
+        },
+        "url": {
+          "raw": "{{baseUrl}}{{webhookPath}}",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "webhook",
+            "intake"
+          ]
+        }
+      }
+    },
+    {
+      "name": "03 - Valid intake (formatted US phone with +1)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Accepts formatted US phone with +1 prefix', function () {",
+              "    pm.response.to.have.status(201);",
+              "    const body = pm.response.json();",
+              "    pm.expect(body.status).to.eql('accepted');",
+              "    pm.expect(body.record.phone).to.eql('+1 (312) 555-0199');",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"full_name\": \"Taylor Fixture\",\n  \"email\": \"taylor.fixture@example.com\",\n  \"phone\": \"+1 (312) 555-0199\",\n  \"service_type\": \"chiropractic\",\n  \"preferred_date\": \"2026-12-22\",\n  \"referral_source\": \"referral\"\n}"
+        },
+        "url": {
+          "raw": "{{baseUrl}}{{webhookPath}}",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "webhook",
+            "intake"
+          ]
+        }
+      }
+    },
+    {
+      "name": "04 - Reject: missing and whitespace-only required fields (R001)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Returns HTTP 400 for missing required fields', function () {",
+              "    pm.response.to.have.status(400);",
+              "});",
+              "const body = pm.response.json();",
+              "pm.test('Flags full_name, email, and phone with R001', function () {",
+              "    pm.expect(body.status).to.eql('rejected');",
+              "    pm.expect(body.error_count).to.eql(3);",
+              "    const byField = Object.fromEntries(body.errors.map(e => [e.field, e.rule]));",
+              "    pm.expect(byField).to.eql({",
+              "        full_name: 'R001',",
+              "        email: 'R001',",
+              "        phone: 'R001'",
+              "    });",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"full_name\": \"   \",\n  \"email\": \"\",\n  \"service_type\": \"personal_training\",\n  \"preferred_date\": \"2026-12-18\"\n}"
+        },
+        "url": {
+          "raw": "{{baseUrl}}{{webhookPath}}",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "webhook",
+            "intake"
+          ]
+        }
+      }
+    },
+    {
+      "name": "05 - Reject: invalid email and phone formats (F001, F002)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Returns HTTP 400 for bad email and phone', function () {",
+              "    pm.response.to.have.status(400);",
+              "});",
+              "const body = pm.response.json();",
+              "pm.test('Flags F001 on email and F002 on phone', function () {",
+              "    pm.expect(body.status).to.eql('rejected');",
+              "    const byField = Object.fromEntries(body.errors.map(e => [e.field, e.rule]));",
+              "    pm.expect(byField.email).to.eql('F001');",
+              "    pm.expect(byField.phone).to.eql('F002');",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"full_name\": \"Morgan Testwell\",\n  \"email\": \"morgan-at-example.com\",\n  \"phone\": \"555-014\",\n  \"service_type\": \"physical_therapy\",\n  \"preferred_date\": \"2026-12-18\"\n}"
+        },
+        "url": {
+          "raw": "{{baseUrl}}{{webhookPath}}",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "webhook",
+            "intake"
+          ]
+        }
+      }
+    },
+    {
+      "name": "06 - Reject: disallowed service_type and referral_source (E001, E002)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Returns HTTP 400 for enum violations', function () {",
+              "    pm.response.to.have.status(400);",
+              "});",
+              "const body = pm.response.json();",
+              "pm.test('Flags E001 on miscased service_type and E002 on referral_source', function () {",
+              "    pm.expect(body.status).to.eql('rejected');",
+              "    const byField = Object.fromEntries(body.errors.map(e => [e.field, e.rule]));",
+              "    pm.expect(byField.service_type).to.eql('E001');",
+              "    pm.expect(byField.referral_source).to.eql('E002');",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"full_name\": \"Quinn Stubbs\",\n  \"email\": \"quinn.stubbs@example.com\",\n  \"phone\": \"312-555-0155\",\n  \"service_type\": \"Physical_Therapy\",\n  \"preferred_date\": \"2026-12-18\",\n  \"referral_source\": \"tiktok\"\n}"
+        },
+        "url": {
+          "raw": "{{baseUrl}}{{webhookPath}}",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "webhook",
+            "intake"
+          ]
+        }
+      }
+    },
+    {
+      "name": "07 - Reject: impossible calendar date 2026-02-30 (D001)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Returns HTTP 400 for impossible calendar date', function () {",
+              "    pm.response.to.have.status(400);",
+              "});",
+              "const body = pm.response.json();",
+              "pm.test('Flags D001 on preferred_date', function () {",
+              "    pm.expect(body.status).to.eql('rejected');",
+              "    pm.expect(body.error_count).to.eql(1);",
+              "    pm.expect(body.errors[0].field).to.eql('preferred_date');",
+              "    pm.expect(body.errors[0].rule).to.eql('D001');",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"full_name\": \"Avery Specimen\",\n  \"email\": \"avery.specimen@example.com\",\n  \"phone\": \"312-555-0166\",\n  \"service_type\": \"chiropractic\",\n  \"preferred_date\": \"2026-02-30\"\n}"
+        },
+        "url": {
+          "raw": "{{baseUrl}}{{webhookPath}}",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "webhook",
+            "intake"
+          ]
+        }
+      }
+    },
+    {
+      "name": "08 - Reject: preferred date in the past (D002)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Returns HTTP 400 for past preferred_date', function () {",
+              "    pm.response.to.have.status(400);",
+              "});",
+              "const body = pm.response.json();",
+              "pm.test('Flags D002 on preferred_date', function () {",
+              "    pm.expect(body.status).to.eql('rejected');",
+              "    pm.expect(body.error_count).to.eql(1);",
+              "    pm.expect(body.errors[0].field).to.eql('preferred_date');",
+              "    pm.expect(body.errors[0].rule).to.eql('D002');",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"full_name\": \"Drew Placeholder\",\n  \"email\": \"drew.placeholder@example.com\",\n  \"phone\": \"312-555-0177\",\n  \"service_type\": \"personal_training\",\n  \"preferred_date\": \"2020-01-15\"\n}"
+        },
+        "url": {
+          "raw": "{{baseUrl}}{{webhookPath}}",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "webhook",
+            "intake"
+          ]
+        }
+      }
+    },
+    {
+      "name": "09 - Reject: multiple errors returned together in one response",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Returns HTTP 400 when multiple fields fail', function () {",
+              "    pm.response.to.have.status(400);",
+              "});",
+              "const body = pm.response.json();",
+              "pm.test('Returns every failed field rather than stopping at the first error', function () {",
+              "    pm.expect(body.status).to.eql('rejected');",
+              "    pm.expect(body.error_count).to.eql(6);",
+              "    const byField = Object.fromEntries(body.errors.map(e => [e.field, e.rule]));",
+              "    pm.expect(byField).to.eql({",
+              "        full_name: 'R001',",
+              "        email: 'F001',",
+              "        phone: 'F002',",
+              "        service_type: 'E001',",
+              "        preferred_date: 'D001',",
+              "        referral_source: 'E002'",
+              "    });",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"full_name\": \"   \",\n  \"email\": \"not-an-email\",\n  \"phone\": \"555-12\",\n  \"service_type\": \"Physical_Therapy\",\n  \"preferred_date\": \"2026-02-30\",\n  \"referral_source\": \"tiktok\"\n}"
+        },
+        "url": {
+          "raw": "{{baseUrl}}{{webhookPath}}",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "webhook",
+            "intake"
+          ]
+        }
+      }
+    }
+  ]
+}
