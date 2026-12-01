@@ -1,0 +1,248 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Zero-to-Live Customer Onboarding Pipeline (n8n + Cutover + HubSpot)</title>
+  <style>
+    :root {
+      --bg: #0f172a;
+      --card: #1e293b;
+      --border: #334155;
+      --text: #f1f5f9;
+      --muted: #94a3b8;
+      --accent: #38bdf8;
+      --pass: #22c55e;
+      --reject: #ef4444;
+      --warn: #f59e0b;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.5;
+      padding: 2rem 1rem;
+    }
+    .wrap { max-width: 900px; margin: 0 auto; }
+    h1 { margin: 0 0 0.4rem; font-size: 1.7rem; }
+    .sub { color: var(--muted); margin: 0 0 1.5rem; font-size: 0.95rem; }
+    .flow {
+      display: flex; flex-wrap: wrap; gap: 0.5rem; margin-bottom: 1.5rem;
+      font-size: 0.85rem; color: var(--accent);
+    }
+    .pill {
+      background: rgba(56, 189, 248, 0.12);
+      border: 1px solid rgba(56, 189, 248, 0.35);
+      border-radius: 999px; padding: 0.25rem 0.7rem;
+    }
+    .card {
+      background: var(--card); border: 1px solid var(--border);
+      border-radius: 12px; padding: 1.4rem; margin-bottom: 1.25rem;
+    }
+    .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; }
+    @media (max-width: 680px) { .grid { grid-template-columns: 1fr; } }
+    label { display: block; font-size: 0.85rem; color: var(--muted); margin-bottom: 0.3rem; }
+    input, textarea, select {
+      width: 100%; background: #0b1220; color: var(--text);
+      border: 1px solid var(--border); border-radius: 8px; padding: 0.6rem 0.75rem;
+      font-family: inherit; font-size: 0.92rem;
+    }
+    textarea { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.8rem; min-height: 140px; }
+    .btn-row { display: flex; flex-wrap: wrap; gap: 0.6rem; margin: 0.9rem 0; }
+    button {
+      cursor: pointer; border: 1px solid var(--border); border-radius: 8px;
+      padding: 0.6rem 1rem; font-weight: 600; font-size: 0.9rem;
+      background: #0b1220; color: var(--text);
+    }
+    button:hover { border-color: var(--accent); }
+    button.primary { background: var(--accent); color: #082f49; border-color: var(--accent); }
+    button.primary:disabled { opacity: 0.5; cursor: wait; }
+    .badge {
+      display: inline-block; padding: 0.2rem 0.6rem; border-radius: 6px;
+      font-size: 0.8rem; font-weight: 700; text-transform: uppercase;
+    }
+    .badge.pass { background: rgba(34, 197, 94, 0.18); color: var(--pass); border: 1px solid var(--pass); }
+    .badge.reject { background: rgba(239, 68, 68, 0.18); color: var(--reject); border: 1px solid var(--reject); }
+    table { width: 100%; border-collapse: collapse; margin-top: 0.75rem; font-size: 0.85rem; }
+    th, td { text-align: left; padding: 0.45rem 0.6rem; border-bottom: 1px solid var(--border); }
+    th { color: var(--muted); font-weight: 600; }
+    pre {
+      background: #0b1220; border: 1px solid var(--border); border-radius: 8px;
+      padding: 0.8rem; overflow-x: auto; font-size: 0.8rem; color: #cbd5e1;
+    }
+    .hidden { display: none; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <h1>Zero-to-Live Customer Onboarding Pipeline</h1>
+    <p class="sub">Intake Form &rarr; Self-Hosted n8n Webhook &rarr; Real Cutover Validation &rarr; HubSpot API (on pass) or Zendesk / Local JSON Ticket (on reject)</p>
+    <div class="flow">
+      <span class="pill">1. Intake Form</span>
+      <span class="pill">2. n8n POST /webhook/onboarding</span>
+      <span class="pill">3. Cutover validate.py</span>
+      <span class="pill">4a. Pass &rarr; HubSpot Upsert + Confirmation File</span>
+      <span class="pill">4b. Reject &rarr; Zendesk / JSON Fallback Ticket</span>
+    </div>
+
+    <form id="onboarding-form" class="card">
+      <div class="grid">
+        <div>
+          <label for="customer_name">Customer Organization</label>
+          <input id="customer_name" required value="Lakeside Property Group (Synthetic)" />
+        </div>
+        <div>
+          <label for="customer_email">Customer Onboarding Contact Email</label>
+          <input id="customer_email" type="email" required value="onboarding@example.com" />
+        </div>
+      </div>
+
+      <div style="margin-top: 1rem;">
+        <label for="dataset_name">Export File Name (synthetic AppFolio-style tenant CSV)</label>
+        <input id="dataset_name" required value="tenants_appfolio_200.csv" />
+      </div>
+
+      <div class="btn-row">
+        <button type="button" id="load-messy">Load Messy Synthetic CSV (12 deliberate faults &rarr; Reject)</button>
+        <button type="button" id="load-reviewed">Load Reviewed Synthetic CSV (200 clean rows &rarr; Pass)</button>
+      </div>
+
+      <div>
+        <label for="csv_text">CSV Payload Preview / Input</label>
+        <textarea id="csv_text" required placeholder="Click one of the synthetic AppFolio-style sample buttons above or paste CSV rows..."></textarea>
+      </div>
+
+      <div class="btn-row" style="margin-top: 1rem;">
+        <button type="submit" id="submit-btn" class="primary">Run Onboarding Pipeline via n8n</button>
+      </div>
+    </form>
+
+    <div id="result-card" class="card hidden">
+      <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:0.5rem;">
+        <h2 style="margin:0; font-size:1.15rem;">Pipeline Verdict</h2>
+        <span id="verdict-badge" class="badge"></span>
+      </div>
+      <div id="result-summary" style="margin-top:0.75rem;"></div>
+      <div id="reject-table-wrap" class="hidden">
+        <h3 style="margin:1rem 0 0.4rem; font-size:1rem;">Blocking Cutover Faults</h3>
+        <table>
+          <thead><tr><th>Row</th><th>Rule</th><th>Reason</th></tr></thead>
+          <tbody id="reject-tbody"></tbody>
+        </table>
+      </div>
+      <details style="margin-top:1rem;">
+        <summary style="cursor:pointer; color:var(--accent); font-size:0.85rem;">Raw n8n Webhook JSON Response</summary>
+        <pre id="raw-json"></pre>
+      </details>
+    </div>
+  </div>
+
+  <script>
+    const form = document.getElementById('onboarding-form');
+    const datasetInput = document.getElementById('dataset_name');
+    const csvTextarea = document.getElementById('csv_text');
+    const submitBtn = document.getElementById('submit-btn');
+    const resultCard = document.getElementById('result-card');
+    const verdictBadge = document.getElementById('verdict-badge');
+    const resultSummary = document.getElementById('result-summary');
+    const rejectWrap = document.getElementById('reject-table-wrap');
+    const rejectTbody = document.getElementById('reject-tbody');
+    const rawJson = document.getElementById('raw-json');
+
+    async function loadSample(kind) {
+      const resp = await fetch(`/sample/${kind}`);
+      const data = await resp.json();
+      datasetInput.value = data.dataset_name;
+      csvTextarea.value = data.csv_text;
+    }
+
+    document.getElementById('load-messy').addEventListener('click', () => loadSample('messy'));
+    document.getElementById('load-reviewed').addEventListener('click', () => loadSample('reviewed'));
+
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      submitBtn.disabled = true;
+      submitBtn.textContent = 'Running n8n -> Cutover...';
+      try {
+        const resp = await fetch('/submit-via-n8n', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            customer_name: document.getElementById('customer_name').value,
+            customer_email: document.getElementById('customer_email').value,
+            dataset_name: datasetInput.value,
+            csv_text: csvTextarea.value
+          })
+        });
+        const data = await resp.json();
+        resultCard.classList.remove('hidden');
+        rawJson.textContent = JSON.stringify(data, null, 2);
+
+        function esc(value) {
+          return String(value ?? '')
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;');
+        }
+
+        if (resp.status === 201 && data.status === 'accepted') {
+          verdictBadge.className = 'badge pass';
+          verdictBadge.textContent = 'PASS (EXIT 0 -> HUBSPOT)';
+          rejectWrap.classList.add('hidden');
+          const hs = data.hubspot || {};
+          resultSummary.innerHTML = `
+            <p><strong>Run ID:</strong> <code>${esc(data.run_id)}</code> &middot; <strong>SHA-256:</strong> <code>${esc((data.sha256 || '').slice(0, 16))}...</code></p>
+            <p><strong>HubSpot Mode:</strong> <code>${esc(hs.mode)}</code> &middot; <strong>Source Rows:</strong> ${esc(hs.expected_total)} &middot; <strong>Created:</strong> ${esc(hs.created)} &middot; <strong>Updated:</strong> ${esc(hs.updated)} &middot; <strong>Failed:</strong> ${esc(hs.failed)} &middot; <strong>Verified Landed:</strong> ${esc(hs.verified_total ?? 'dry-run')}</p>
+            <p><strong>Readiness Scorecard:</strong> <code>${esc(data.scorecard_html || 'not generated')}</code></p>
+            <p><strong>Confirmation Email File:</strong> <code>${esc(data.email_artifact)}</code></p>
+          `;
+        } else if (resp.status === 422 && data.status === 'rejected') {
+          verdictBadge.className = 'badge reject';
+          verdictBadge.textContent = `REJECTED (EXIT ${esc(data.cutover_exit_code ?? 1)} -> TICKET)`;
+          const tk = data.ticket || {};
+          resultSummary.innerHTML = `
+            <p><strong>Run ID:</strong> <code>${esc(data.run_id)}</code> &middot; <strong>Blocking Faults:</strong> ${esc(data.reject_count ?? 0)}</p>
+            <p><strong>Ticket Mode:</strong> <code>${esc(tk.mode || 'n/a')}</code> &middot; <strong>Ticket ID:</strong> <code>${esc(tk.ticket_id || 'n/a')}</code></p>
+            <p><strong>Readiness Scorecard:</strong> <code>${esc(data.scorecard_html || 'not generated')}</code></p>
+            <p><strong>Fix-Request Email File:</strong> <code>${esc(data.email_artifact || 'n/a')}</code></p>
+          `;
+          rejectTbody.innerHTML = '';
+          const rejections = data.rejections || [];
+          if (rejections.length) {
+            rejectWrap.classList.remove('hidden');
+            for (const r of rejections) {
+              const tr = document.createElement('tr');
+              const tdRow = document.createElement('td');
+              tdRow.textContent = String(r.row ?? '');
+              const tdRule = document.createElement('td');
+              const codeEl = document.createElement('code');
+              codeEl.textContent = String(r.rule ?? '');
+              tdRule.appendChild(codeEl);
+              const tdWhy = document.createElement('td');
+              tdWhy.textContent = String(r.why ?? '');
+              tr.append(tdRow, tdRule, tdWhy);
+              rejectTbody.appendChild(tr);
+            }
+          } else {
+            rejectWrap.classList.add('hidden');
+          }
+        } else {
+          verdictBadge.className = 'badge reject';
+          verdictBadge.textContent = `PIPELINE ERROR (HTTP ${resp.status})`;
+          rejectWrap.classList.add('hidden');
+          resultSummary.innerHTML = `<p><strong>Status:</strong> <code>${esc(data.status || 'error')}</code> &middot; ${esc(data.message || data.stderr || 'Unexpected pipeline failure.')}</p>`;
+        }
+      } finally {
+        submitBtn.disabled = false;
+        submitBtn.textContent = 'Run Onboarding Pipeline via n8n';
+      }
+    });
+
+    // Preload the messy sample so a reviewer can test reject -> reviewed pass immediately.
+    loadSample('messy');
+  </script>
+</body>
+</html>

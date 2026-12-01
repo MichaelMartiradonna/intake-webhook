@@ -16,6 +16,10 @@ services:
       - N8N_DIAGNOSTICS_ENABLED=false
       - N8N_ENFORCE_SETTINGS_FILE_PERMISSIONS=true
       - DB_SQLITE_POOL_SIZE=2
+      - ONBOARDING_RUNNER_URL=${ONBOARDING_RUNNER_URL:-http://host.docker.internal:8787/run}
+      - ONBOARDING_RUNNER_TOKEN=${ONBOARDING_RUNNER_TOKEN:-}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     volumes:
       - n8n_data:/home/node/.n8n
       - ./logs:/files

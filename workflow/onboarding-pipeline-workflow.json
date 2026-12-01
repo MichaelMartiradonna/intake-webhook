@@ -1,0 +1,316 @@
+{
+  "id": "onboardingPipelineWorkflow02",
+  "name": "Zero-to-Live Customer Onboarding Pipeline",
+  "active": false,
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "onboarding",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "onb-node-webhook",
+      "name": "Onboarding Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        200,
+        300
+      ],
+      "webhookId": "onboarding-pipeline-v1"
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const incoming = $input.first().json;\nconst body = incoming && typeof incoming.body !== 'undefined' ? incoming.body : incoming;\nconst EMAIL_RE = /^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/;\n\nconst errors = [];\nif (!body || typeof body !== 'object' || Array.isArray(body)) {\n  errors.push({ field: 'body', rule: 'P001', why: 'Request body must be a JSON object.' });\n} else {\n  if (typeof body.customer_name !== 'string' || !body.customer_name.trim()) {\n    errors.push({ field: 'customer_name', rule: 'R001', why: 'customer_name is required.' });\n  }\n  if (typeof body.customer_email !== 'string' || !EMAIL_RE.test(body.customer_email.trim())) {\n    errors.push({ field: 'customer_email', rule: 'F001', why: 'customer_email must be a valid email address.' });\n  }\n  const hasCsv = typeof body.csv_text === 'string' && body.csv_text.trim().length > 0;\n  const hasSample = body.sample === 'reviewed' || body.sample === 'messy';\n  if (!hasCsv && !hasSample) {\n    errors.push({ field: 'csv_text', rule: 'R001', why: 'Provide csv_text or sample (reviewed|messy).' });\n  }\n}\n\nreturn [{\n  json: {\n    envelope_valid: errors.length === 0,\n    envelope_errors: errors,\n    payload: body || {},\n    received_at: new Date().toISOString(),\n  }\n}];\n"
+      },
+      "id": "onb-node-envelope",
+      "name": "Validate Onboarding Envelope",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        440,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "cond-envelope-ok",
+              "leftValue": "={{ $json.envelope_valid }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "onb-node-if-envelope",
+      "name": "Envelope Valid?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        680,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { status: 'bad_request', errors: $json.envelope_errors } }}",
+        "options": {
+          "responseCode": 400,
+          "responseHeaders": {
+            "entries": [
+              {
+                "name": "Content-Type",
+                "value": "application/json"
+              }
+            ]
+          }
+        }
+      },
+      "id": "onb-node-respond-400",
+      "name": "Respond 400 Invalid Envelope",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        920,
+        480
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.ONBOARDING_RUNNER_URL || 'http://host.docker.internal:8787/run' }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-Runner-Token",
+              "value": "={{ $env.ONBOARDING_RUNNER_TOKEN || '' }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ $json.payload }}",
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          },
+          "timeout": 120000
+        }
+      },
+      "id": "onb-node-run-cutover",
+      "name": "Run Cutover & Destination",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        920,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const fs = require('fs');\nconst path = require('path');\n\nconst LOG_DIR = '/files';\nconst CSV_PATH = path.join(LOG_DIR, 'onboarding_runs.csv');\nconst HEADER = 'run_id,logged_at,status,customer_name,customer_email,dataset_name,cutover_exit_code,reject_count,hubspot_mode,ticket_mode\\n';\nconst FORMULA_TRIGGER = /^[=+\\-@\\t\\r]|^\\s+[=+\\-@]/;\n\nfunction csvCell(value) {\n  let text = String(value ?? '');\n  if (FORMULA_TRIGGER.test(text)) text = \"'\" + text;\n  if (/[\",\\r\\n]/.test(text)) return '\"' + text.replace(/\"/g, '\"\"') + '\"';\n  return text;\n}\n\nconst resp = $input.first().json;\nconst statusCode = Number(resp.statusCode || 500);\nconst body = typeof resp.body === 'string' ? JSON.parse(resp.body) : (resp.body || {});\n\nfs.mkdirSync(LOG_DIR, { recursive: true });\nif (!fs.existsSync(CSV_PATH)) {\n  fs.writeFileSync(CSV_PATH, HEADER, 'utf8');\n}\n\nconst row = [\n  body.run_id || '',\n  new Date().toISOString(),\n  body.status || 'error',\n  body.customer_name || '',\n  body.customer_email || '',\n  body.dataset_name || '',\n  body.cutover_exit_code ?? '',\n  body.reject_count ?? '',\n  body.hubspot ? (body.hubspot.mode || (body.hubspot.pushed === false ? 'blocked' : '')) : '',\n  body.ticket ? (body.ticket.mode || '') : '',\n].map(csvCell).join(',') + '\\n';\n\nfs.appendFileSync(CSV_PATH, row, 'utf8');\n\nreturn [{ json: { statusCode, body } }];\n"
+      },
+      "id": "onb-node-log",
+      "name": "Log Onboarding Run to CSV",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1180,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "cond-cutover-pass",
+              "leftValue": "={{ $json.statusCode }}",
+              "rightValue": 201,
+              "operator": {
+                "type": "number",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "onb-node-if-pass",
+      "name": "Did Cutover Pass?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1420,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ $json.body }}",
+        "options": {
+          "responseCode": 201,
+          "responseHeaders": {
+            "entries": [
+              {
+                "name": "Content-Type",
+                "value": "application/json"
+              }
+            ]
+          }
+        }
+      },
+      "id": "onb-node-respond-201",
+      "name": "Respond 201 Onboarding Live",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        1660,
+        120
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ $json.body }}",
+        "options": {
+          "responseCode": "={{ $json.statusCode || 500 }}",
+          "responseHeaders": {
+            "entries": [
+              {
+                "name": "Content-Type",
+                "value": "application/json"
+              }
+            ]
+          }
+        }
+      },
+      "id": "onb-node-respond-422",
+      "name": "Respond Rejected or Error",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        1660,
+        300
+      ]
+    }
+  ],
+  "connections": {
+    "Onboarding Webhook": {
+      "main": [
+        [
+          {
+            "node": "Validate Onboarding Envelope",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate Onboarding Envelope": {
+      "main": [
+        [
+          {
+            "node": "Envelope Valid?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Envelope Valid?": {
+      "main": [
+        [
+          {
+            "node": "Run Cutover & Destination",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond 400 Invalid Envelope",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Run Cutover & Destination": {
+      "main": [
+        [
+          {
+            "node": "Log Onboarding Run to CSV",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log Onboarding Run to CSV": {
+      "main": [
+        [
+          {
+            "node": "Did Cutover Pass?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Did Cutover Pass?": {
+      "main": [
+        [
+          {
+            "node": "Respond 201 Onboarding Live",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond Rejected or Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "staticData": null,
+  "pinData": {}
+}

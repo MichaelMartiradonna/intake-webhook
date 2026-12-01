@@ -1,6 +1,9 @@
 .env
 .env.*
 logs/*.csv
+runs/
+__pycache__/
+*.pyc
 n8n_data/
 node_modules/
 .DS_Store

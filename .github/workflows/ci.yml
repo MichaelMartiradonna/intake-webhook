@@ -1,0 +1,101 @@
+name: Intake & Onboarding E2E CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  e2e-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout intake-webhook
+        uses: actions/checkout@v4
+        with:
+          path: intake-webhook
+
+      - name: Checkout Cutover (for real validate.py & HubSpot dry-run)
+        uses: actions/checkout@v4
+        with:
+          repository: MichaelMartiradonna/cutover
+          ref: main
+          path: cutover
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Set up Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Install Python dependencies (PyYAML for Cutover)
+        run: python -m pip install --upgrade pip pyyaml
+
+      - name: Run onboarding runner Python unit & integration tests
+        working-directory: intake-webhook
+        env:
+          CUTOVER_DIR: ${{ github.workspace }}/cutover
+        run: python -m unittest discover -s pipeline -p "test_*.py" -v
+
+      - name: Start self-hosted n8n in Docker and import both workflows
+        working-directory: intake-webhook
+        env:
+          ONBOARDING_RUNNER_TOKEN: ci-shared-runner-token
+        run: |
+          chmod 777 logs
+          docker compose up -d
+          for i in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:5678/healthz >/dev/null 2>&1; then
+              break
+            fi
+            sleep 2
+          done
+          docker compose exec -T n8n n8n import:workflow --input=/workflow/intake-validation-workflow.json
+          docker compose exec -T n8n n8n update:workflow --id=intakeValidationWorkflow01 --active=true
+          docker compose exec -T n8n n8n import:workflow --input=/workflow/onboarding-pipeline-workflow.json
+          docker compose exec -T n8n n8n update:workflow --id=onboardingPipelineWorkflow02 --active=true
+          docker compose restart n8n
+          for i in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:5678/healthz >/dev/null 2>&1; then
+              break
+            fi
+            sleep 2
+          done
+          sleep 3
+
+      - name: Run Newman single-record intake suite & verify CSV formula guard
+        working-directory: intake-webhook
+        run: |
+          npx --yes newman run postman/intake-webhook.postman_collection.json -e postman/local.postman_environment.json
+          node scripts/verify_csv_logs.js
+
+      - name: Start Cutover onboarding runner and run Newman onboarding suite
+        working-directory: intake-webhook
+        env:
+          CUTOVER_DIR: ${{ github.workspace }}/cutover
+          ONBOARDING_RUNNER_TOKEN: ci-shared-runner-token
+        run: |
+          python pipeline/onboarding_runner.py --serve --host 0.0.0.0 --port 8787 >/tmp/runner.log 2>&1 &
+          RUNNER_PID=$!
+          trap 'kill $RUNNER_PID 2>/dev/null || true' EXIT
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:8787/ >/dev/null 2>&1; then
+              break
+            fi
+            sleep 1
+          done
+          npx --yes newman run postman/onboarding-pipeline.postman_collection.json -e postman/local.postman_environment.json
+
+      - name: Dump logs on failure
+        if: failure()
+        run: |
+          cat /tmp/runner.log || true
+          cd intake-webhook && docker compose logs --tail=100 n8n || true
+
+      - name: Stop Docker Compose
+        if: always()
+        working-directory: intake-webhook
+        run: docker compose down -v

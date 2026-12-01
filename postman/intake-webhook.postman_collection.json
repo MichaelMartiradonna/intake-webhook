@@ -431,6 +431,155 @@
           ]
         }
       }
+    },
+    {
+      "name": "10 - Guard: accepted payload with =, +, and @ formula triggers",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Returns HTTP 201 and keeps JSON record untouched', function () {",
+              "    pm.response.to.have.status(201);",
+              "    const body = pm.response.json();",
+              "    pm.expect(body.status).to.eql('accepted');",
+              "    pm.expect(body.record.full_name).to.eql('=HYPERLINK(\"https://example.com\",\"click\")');",
+              "    pm.expect(body.record.notes).to.eql('@SUM(1,1)');",
+              "});",
+              "pm.test('Neutralizes =, +, and @ CSV cells in accepted_intakes.csv', function () {",
+              "    const body = pm.response.json();",
+              "    pm.expect(body.csv_guard).to.be.an('object');",
+              "    pm.expect(body.csv_guard.protected).to.eql(true);",
+              "    pm.expect(body.csv_guard.prefixed_columns).to.include('full_name');",
+              "    pm.expect(body.csv_guard.prefixed_columns).to.include('phone');",
+              "    pm.expect(body.csv_guard.prefixed_columns).to.include('notes');",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"full_name\": \"=HYPERLINK(\\\"https://example.com\\\",\\\"click\\\")\",\n  \"email\": \"formula.guard@example.com\",\n  \"phone\": \"+1-312-555-0144\",\n  \"service_type\": \"physical_therapy\",\n  \"preferred_date\": \"{{futureDate}}\",\n  \"referral_source\": \"other\",\n  \"notes\": \"@SUM(1,1)\"\n}"
+        },
+        "url": {
+          "raw": "{{baseUrl}}{{webhookPath}}",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "webhook",
+            "intake"
+          ]
+        }
+      }
+    },
+    {
+      "name": "11 - Guard: accepted payload with leading minus (-) formula trigger",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Returns HTTP 201 and keeps JSON record untouched', function () {",
+              "    pm.response.to.have.status(201);",
+              "    const body = pm.response.json();",
+              "    pm.expect(body.status).to.eql('accepted');",
+              "    pm.expect(body.record.full_name).to.eql('-2+3 Example');",
+              "});",
+              "pm.test('Neutralizes leading minus (-) CSV cells in accepted_intakes.csv', function () {",
+              "    const body = pm.response.json();",
+              "    pm.expect(body.csv_guard).to.be.an('object');",
+              "    pm.expect(body.csv_guard.protected).to.eql(true);",
+              "    pm.expect(body.csv_guard.prefixed_columns).to.include('full_name');",
+              "    pm.expect(body.csv_guard.prefixed_columns).to.include('notes');",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"full_name\": \"-2+3 Example\",\n  \"email\": \"minus.guard@example.com\",\n  \"phone\": \"312-555-0146\",\n  \"service_type\": \"movement_assessment\",\n  \"preferred_date\": \"{{futureDate}}\",\n  \"notes\": \"-10+20\"\n}"
+        },
+        "url": {
+          "raw": "{{baseUrl}}{{webhookPath}}",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "webhook",
+            "intake"
+          ]
+        }
+      }
+    },
+    {
+      "name": "12 - Guard: rejected payload with formula-leading email (=CMD)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Returns HTTP 400 with F001 on formula-leading email', function () {",
+              "    pm.response.to.have.status(400);",
+              "    const body = pm.response.json();",
+              "    pm.expect(body.status).to.eql('rejected');",
+              "    const byField = Object.fromEntries(body.errors.map(e => [e.field, e.rule]));",
+              "    pm.expect(byField.email).to.eql('F001');",
+              "});",
+              "pm.test('Neutralizes formula-leading email cell in rejected_intakes.csv', function () {",
+              "    const body = pm.response.json();",
+              "    pm.expect(body.csv_guard).to.be.an('object');",
+              "    pm.expect(body.csv_guard.protected).to.eql(true);",
+              "    pm.expect(body.csv_guard.prefixed_columns).to.include('email');",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"full_name\": \"Casey FormulaTest\",\n  \"email\": \"=CMD|' /C calc'!A0\",\n  \"phone\": \"312-555-0145\",\n  \"service_type\": \"physical_therapy\",\n  \"preferred_date\": \"{{futureDate}}\"\n}"
+        },
+        "url": {
+          "raw": "{{baseUrl}}{{webhookPath}}",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "webhook",
+            "intake"
+          ]
+        }
+      }
     }
   ],
   "event": [

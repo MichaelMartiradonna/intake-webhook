@@ -1,0 +1,155 @@
+{
+  "info": {
+    "_postman_id": "a1b2c3d4-5678-4abc-9def-onboarding001",
+    "name": "Zero-to-Live Onboarding Pipeline Tests",
+    "description": "End-to-end tests against n8n POST /webhook/onboarding -> real Cutover validate.py -> HubSpot destination (pass) or Zendesk/local JSON fallback ticket (reject).",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "item": [
+    {
+      "name": "01 - Reject: messy AppFolio-style 200-row CSV (12 faults -> exit 1 -> ticket + fix email)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Returns HTTP 422 for rejected onboarding export', function () {",
+              "    pm.response.to.have.status(422);",
+              "});",
+              "const body = pm.response.json();",
+              "pm.test('Reports all 12 Cutover faults and blocks HubSpot push', function () {",
+              "    pm.expect(body.status).to.eql('rejected');",
+              "    pm.expect(body.cutover_exit_code).to.eql(1);",
+              "    pm.expect(body.reject_count).to.eql(12);",
+              "    pm.expect(body.rejections).to.have.lengthOf(12);",
+              "    pm.expect(body.hubspot.pushed).to.eql(false);",
+              "});",
+              "pm.test('Creates Zendesk live or local JSON fallback ticket and fix-request email artifact', function () {",
+              "    pm.expect(['zendesk_live', 'local_json_fallback']).to.include(body.ticket.mode);",
+              "    pm.expect(body.ticket.ticket_id).to.be.ok;",
+              "    pm.expect(body.email_artifact).to.include('fix_request_email.md');",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"customer_name\": \"Lakeside Property Group\",\n  \"customer_email\": \"ops@example.com\",\n  \"sample\": \"messy\",\n  \"hubspot_dry_run\": true,\n  \"zendesk_local_only\": true\n}"
+        },
+        "url": {
+          "raw": "{{baseUrl}}/webhook/onboarding",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "webhook",
+            "onboarding"
+          ]
+        }
+      }
+    },
+    {
+      "name": "02 - Pass: reviewed AppFolio-style 200-row CSV (0 faults -> exit 0 -> HubSpot + confirmation email)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Returns HTTP 201 for validated onboarding export', function () {",
+              "    pm.response.to.have.status(201);",
+              "});",
+              "const body = pm.response.json();",
+              "pm.test('Cutover exits 0 with SHA-256 and HubSpot processes 200 rows', function () {",
+              "    pm.expect(body.status).to.eql('accepted');",
+              "    pm.expect(body.cutover_exit_code).to.eql(0);",
+              "    pm.expect(body.reject_count).to.eql(0);",
+              "    pm.expect(body.sha256).to.match(/^[a-f0-9]{64}$/);",
+              "    pm.expect(body.hubspot.expected_total).to.eql(200);",
+              "    pm.expect(body.hubspot.expected_statuses).to.eql({ active: 109, notice: 44, vacant: 47 });",
+              "});",
+              "pm.test('Writes local confirmation email artifact', function () {",
+              "    pm.expect(body.email_artifact).to.include('onboarding_complete_email.md');",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"customer_name\": \"Lakeside Property Group\",\n  \"customer_email\": \"ops@example.com\",\n  \"sample\": \"reviewed\",\n  \"hubspot_dry_run\": true\n}"
+        },
+        "url": {
+          "raw": "{{baseUrl}}/webhook/onboarding",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "webhook",
+            "onboarding"
+          ]
+        }
+      }
+    },
+    {
+      "name": "03 - Bad request: missing customer metadata and CSV payload (400)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Returns HTTP 400 for malformed onboarding envelope', function () {",
+              "    pm.response.to.have.status(400);",
+              "    const body = pm.response.json();",
+              "    pm.expect(body.status).to.eql('bad_request');",
+              "    pm.expect(body.errors).to.have.lengthOf(3);",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"customer_name\": \"\",\n  \"customer_email\": \"not-an-email\"\n}"
+        },
+        "url": {
+          "raw": "{{baseUrl}}/webhook/onboarding",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "webhook",
+            "onboarding"
+          ]
+        }
+      }
+    }
+  ]
+}
